@@ -74,6 +74,8 @@ python3 scripts/run_experiment.py --config configs/task_b_cascade3_hint.json --e
 
 원본 로그는 저장소에 올리지 않았다. `runs.jsonl`에는 비교에서 뺀 실행도 별도 표시 없이 들어 있으니, 직접 집계할 때는 `REPORT.md`의 분류표를 먼저 확인하는 게 좋다.
 
+`runs.jsonl`에 적힌 커밋 해시는 공개 전의 값이다. 지금 해시와의 대응은 [experiments/commit_map.md](experiments/commit_map.md)에 정리했다.
+
 ## 한계
 
 과제 하나를 장비 한 대에서 조건당 1~5번 돌린 결과다. 힌트를 넣고 완주가 2/5에서 5/5로 늘었지만 표본이 작아 통계적으로 뚜렷한 차이는 아니다(Fisher 양측 p≈0.17). 힌트의 두 문장 중 어느 쪽이 효과가 있었는지도 따로 확인하지 않았다. 다른 과제나 서버에서도 같은 결과가 나올지는 아직 모른다.
