@@ -19,6 +19,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -96,6 +98,96 @@ def run_snapshot(label: str, out_path: Path) -> None:
     out_path.write_text(res.stdout + res.stderr, encoding="utf-8")
 
 
+def fetch_metrics_snapshot(base_url: Optional[str], out_path: Path) -> Optional[str]:
+    if not base_url:
+        return None
+    url = base_url.rstrip("/") + "/metrics"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            text = resp.read().decode("utf-8", errors="replace")
+        out_path.write_text(text, encoding="utf-8")
+        return text
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        out_path.write_text(f"METRICS_FETCH_ERROR: {exc}\n", encoding="utf-8")
+        return None
+
+
+def parse_prometheus_counters(text: Optional[str]) -> Dict[str, float]:
+    out: Dict[str, float] = {}
+    if not text:
+        return out
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "{" in line:
+            continue
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        key, val_str = parts
+        try:
+            out[key] = float(val_str)
+        except ValueError:
+            continue
+    return out
+
+
+def compute_metrics_delta(before_text: Optional[str], after_text: Optional[str]) -> Dict[str, Any]:
+    result: Dict[str, Any] = {
+        "server_gen_tokens": None,
+        "server_prefill_tokens": None,
+        "server_prefix_cache_tokens": None,
+        "server_requests_success": None,
+        "gen_tok_s": None,
+        "prefill_tok_s": None,
+        "mean_ttft_s": None,
+        "mean_e2e_s": None,
+        "prefix_cache_hit_rate": None,
+    }
+    b = parse_prometheus_counters(before_text)
+    a = parse_prometheus_counters(after_text)
+    if not b or not a:
+        return result
+
+    def delta(key: str) -> Optional[float]:
+        if key not in a or key not in b:
+            return None
+        d = a[key] - b[key]
+        return d if d >= 0 else None
+
+    d_gen = delta("vllm:generation_tokens_total")
+    d_prefill = delta("mlx_serve:prefill_tokens_total")
+    d_cache_tok = delta("mlx_serve:prefix_cache_tokens_total")
+    d_req_ok = delta("vllm:request_success_total")
+    d_decode_s = delta("vllm:request_decode_time_seconds_sum")
+    d_prefill_s = delta("vllm:request_prefill_time_seconds_sum")
+    d_ttft_s = delta("vllm:time_to_first_token_seconds_sum")
+    d_ttft_n = delta("vllm:time_to_first_token_seconds_count")
+    d_e2e_s = delta("vllm:e2e_request_latency_seconds_sum")
+    d_e2e_n = delta("vllm:e2e_request_latency_seconds_count")
+    d_hits = delta("vllm:prefix_cache_hits_total")
+    d_queries = delta("vllm:prefix_cache_queries_total")
+
+    if d_gen is not None:
+        result["server_gen_tokens"] = int(d_gen)
+    if d_prefill is not None:
+        result["server_prefill_tokens"] = int(d_prefill)
+    if d_cache_tok is not None:
+        result["server_prefix_cache_tokens"] = int(d_cache_tok)
+    if d_req_ok is not None:
+        result["server_requests_success"] = int(d_req_ok)
+    if d_gen is not None and d_decode_s is not None and d_decode_s > 0:
+        result["gen_tok_s"] = round(d_gen / d_decode_s, 2)
+    if d_prefill is not None and d_prefill_s is not None and d_prefill_s > 0:
+        result["prefill_tok_s"] = round(d_prefill / d_prefill_s, 2)
+    if d_ttft_s is not None and d_ttft_n is not None and d_ttft_n > 0:
+        result["mean_ttft_s"] = round(d_ttft_s / d_ttft_n, 3)
+    if d_e2e_s is not None and d_e2e_n is not None and d_e2e_n > 0:
+        result["mean_e2e_s"] = round(d_e2e_s / d_e2e_n, 3)
+    if d_hits is not None and d_queries is not None and d_queries > 0:
+        result["prefix_cache_hit_rate"] = round(d_hits / d_queries, 4)
+    return result
+
+
 def parse_events_defensively(events_path: Path, repeat_limit: int, max_turns: int) -> Dict[str, Any]:
     """Best-effort parser for OpenCode JSONL output.
 
@@ -110,6 +202,10 @@ def parse_events_defensively(events_path: Path, repeat_limit: int, max_turns: in
         "turns_observed": None,
         "turn_limit_exceeded": None,
         "output_anomaly": None,
+        "tokens_input_sum": None,
+        "tokens_output_sum": None,
+        "tokens_reasoning_sum": None,
+        "tokens_cache_read_sum": None,
         "parse_errors": None,
     }
     if not events_path.is_file():
@@ -139,6 +235,12 @@ def parse_events_defensively(events_path: Path, repeat_limit: int, max_turns: in
     tool_status_seen = False
     turns_seen = 0
     output_anomaly = False
+    reasons_seen = 0
+    tokens_seen = False
+    tok_in = 0
+    tok_out = 0
+    tok_reason = 0
+    tok_cache_read = 0
 
     for ev in events:
         ev_type = str(ev.get("type", "")).lower()
@@ -162,14 +264,29 @@ def parse_events_defensively(events_path: Path, repeat_limit: int, max_turns: in
                 if str(status).lower() in ("error", "failed"):
                     tool_failed += 1
 
+        tokens = part.get("tokens")
+        if isinstance(tokens, dict):
+            tokens_seen = True
+            if isinstance(tokens.get("input"), (int, float)):
+                tok_in += int(tokens["input"])
+            if isinstance(tokens.get("output"), (int, float)):
+                tok_out += int(tokens["output"])
+            if isinstance(tokens.get("reasoning"), (int, float)):
+                tok_reason += int(tokens["reasoning"])
+            cache = tokens.get("cache")
+            if isinstance(cache, dict) and isinstance(cache.get("read"), (int, float)):
+                tok_cache_read += int(cache["read"])
+
         reason = (
             ev.get("finish_reason")
             or ev.get("stop_reason")
             or part.get("reason")
             or (ev.get("info", {}) if isinstance(ev.get("info"), dict) else {}).get("finish")
         )
-        if reason is not None and str(reason).lower() in ("length", "max_tokens"):
-            output_anomaly = True
+        if reason is not None:
+            reasons_seen += 1
+            if str(reason).lower() in ("length", "max_tokens"):
+                output_anomaly = True
 
     if tool_sigs:
         metrics["tool_calls_total"] = len(tool_sigs)
@@ -193,6 +310,14 @@ def parse_events_defensively(events_path: Path, repeat_limit: int, max_turns: in
 
     if output_anomaly:
         metrics["output_anomaly"] = True
+    elif reasons_seen > 0:
+        metrics["output_anomaly"] = False
+
+    if tokens_seen:
+        metrics["tokens_input_sum"] = tok_in
+        metrics["tokens_output_sum"] = tok_out
+        metrics["tokens_reasoning_sum"] = tok_reason
+        metrics["tokens_cache_read_sum"] = tok_cache_read
 
     return metrics
 
@@ -229,6 +354,7 @@ def main() -> int:
     ap.add_argument("--config", required=True, help="Path to JSON config file (relative to repo root or absolute)")
     ap.add_argument("--exp-id", required=True, help="Unique experiment run ID")
     ap.add_argument("--dry-run", action="store_true", help="Prepare metadata and command without running OpenCode")
+    ap.add_argument("--show-in-app", action="store_true", help="Omit --archived so the session appears in OpenCode app")
     args = ap.parse_args()
 
     cfg_path = Path(args.config)
@@ -256,6 +382,8 @@ def main() -> int:
     verify_log = log_dir / "verify.log"
     mem_before = log_dir / "mem_before.txt"
     mem_after = log_dir / "mem_after.txt"
+    metrics_before_path = log_dir / "metrics_before.txt"
+    metrics_after_path = log_dir / "metrics_after.txt"
     summary_path = log_dir / "summary.json"
 
     task_dir = REPO_ROOT / cfg["task_dir"]
@@ -278,11 +406,14 @@ def main() -> int:
         "--format",
         "json",
         "--auto",
-        "--archived",
+    ]
+    if not args.show_in_app:
+        cmd.append("--archived")
+    cmd.extend([
         "--title",
         f"exp:{exp_id}",
         prompt_text,
-    ]
+    ])
 
     cfg_hashes = {}
     for p_str in cfg.get("opencode_config_paths", []):
@@ -319,6 +450,7 @@ def main() -> int:
         lf.write("\n".join(header_lines) + "\n")
 
     run_snapshot(f"before:{exp_id}", mem_before)
+    metrics_before_text = fetch_metrics_snapshot(cfg.get("mlx_serve_url"), metrics_before_path)
 
     t0 = time.monotonic()
     timeout_exceeded = False
@@ -346,6 +478,8 @@ def main() -> int:
     runtime_sec = round(time.monotonic() - t0, 3)
 
     run_snapshot(f"after:{exp_id}", mem_after)
+    metrics_after_text = fetch_metrics_snapshot(cfg.get("mlx_serve_url"), metrics_after_path)
+    server_delta = compute_metrics_delta(metrics_before_text, metrics_after_text)
 
     if agent_returncode in (-9, 137) or "out of memory" in stderr_text.lower() or "oom" in stderr_text.lower():
         oom_detected = True
@@ -404,6 +538,7 @@ def main() -> int:
             "timeout_exceeded": timeout_exceeded,
             "oom_detected": oom_detected,
             **parsed,
+            **server_delta,
         },
         "notes": "",
     }
