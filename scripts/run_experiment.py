@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -432,6 +433,7 @@ def main() -> int:
     cmd = [
         cfg["opencode_bin"],
         "run",
+        "--standalone",
         "--model",
         cfg["model"],
         "--format",
@@ -474,6 +476,26 @@ def main() -> int:
         print("dry_run_ok=true")
         return 0
 
+    # Fail-fast gate: refuse to start if mlx-serve already has running/waiting requests.
+    if cfg.get("mlx_serve_url"):
+        pre_url = cfg["mlx_serve_url"].rstrip("/") + "/metrics"
+        try:
+            with urllib.request.urlopen(pre_url, timeout=5) as resp:
+                pre_text = resp.read().decode("utf-8", errors="replace")
+            pre_counters = parse_prometheus_counters(pre_text)
+            n_run = int(pre_counters.get("vllm:num_requests_running", 0))
+            n_wait = int(pre_counters.get("vllm:num_requests_waiting", 0))
+            if n_run > 0 or n_wait > 0:
+                print(
+                    f"ERROR: mlx-serve is NOT idle (num_requests_running={n_run}, num_requests_waiting={n_wait}). "
+                    "Aborting to prevent contaminated run.",
+                    file=sys.stderr,
+                )
+                return 3
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            print(f"ERROR: failed to check mlx-serve idle state at {pre_url}: {exc}", file=sys.stderr)
+            return 3
+
     log_dir.mkdir(parents=True, exist_ok=False)
     shutil.copytree(task_dir, sandbox_dir)
 
@@ -499,6 +521,7 @@ def main() -> int:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+                start_new_session=True,
             )
 
             def _drain_stdout() -> None:
@@ -521,11 +544,17 @@ def main() -> int:
                 agent_returncode = proc.wait(timeout=int(cfg["timeout_sec"]))
             except subprocess.TimeoutExpired:
                 timeout_exceeded = True
-                proc.terminate()
                 try:
-                    proc.wait(timeout=2)
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     proc.wait(timeout=2)
 
             t_out.join(timeout=2)

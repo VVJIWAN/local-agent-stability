@@ -1,0 +1,17 @@
+{
+  "name": "task_a_qwen38_27b",
+  "opencode_bin": "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+  "model": "mlx-serve/mlx-community/Qwen3.8-27B-4bit",
+  "task_dir": "tasks/task_a_calc",
+  "prompt_file": "tasks/task_a_calc/prompt.txt",
+  "verify_cmd": ["python3", "-m", "unittest", "discover", "-v"],
+  "max_turns": 20,
+  "timeout_sec": 180,
+  "repeat_limit": 3,
+  "mlx_serve_url": "http://127.0.0.1:11234",
+  "opencode_config_paths": [
+    "/Users/vvjiwan/.config/opencode/opencode.jsonc",
+    "/Users/vvjiwan/.config/opencode/AGENTS.md"
+  ],
+  "notes": "Warmup / smoke test on Task A for Qwen3.8-27B with identical temp=0.0 sampling body."
+}
