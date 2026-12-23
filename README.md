@@ -79,3 +79,7 @@ python3 scripts/run_experiment.py --config configs/task_b_cascade3_hint.json --e
 ## 한계
 
 과제 하나를 장비 한 대에서 조건당 1~5번 돌린 결과다. 힌트를 넣고 완주가 2/5에서 5/5로 늘었지만 표본이 작아 통계적으로 뚜렷한 차이는 아니다(Fisher 양측 p≈0.17). 힌트의 두 문장 중 어느 쪽이 효과가 있었는지도 따로 확인하지 않았다. 다른 과제나 서버에서도 같은 결과가 나올지는 아직 모른다.
+
+## 라이선스
+
+[MIT](LICENSE)
