@@ -4,9 +4,9 @@
 로컬 코딩 에이전트(`OpenCode v2.6.6` + `mlx-serve`)의 폭주·루프 현상과 설정별 동작을 단일 변수 비교로 재현·측정한다.
 
 ## 2. 확인된 실행 환경 (기준선)
-- 레포: `/Volumes/MySSD/Projects/local-agent-stability`
+- 레포: `local-agent-stability/` (저장소 루트)
 - OpenCode CLI: `/Applications/OpenCode.app/Contents/Resources/opencode-cli` (`v2.6.6`)
-- `mlx-serve`: `http://127.0.0.1:11234/v1` (실행 플래그: `--serve --port 11234 --host 127.0.0.1 --log-level info --model-dir /Volumes/MySSD/models --model-dir /Users/vvjiwan/.mlx-serve/models --ctx-size 65536 --no-vision --metrics --pld --pld-draft-len 5 --pld-key-len 3 --ane-prefill --ane-image --no-w8a8 --prefix-cache-entries 1 --prefix-cache-disk off --max-resident-mem 24GB --max-resident-models 1 --skip-mem-preflight`)
+- `mlx-serve`: `http://127.0.0.1:11234/v1` (실행 플래그: `--serve --port 11234 --host 127.0.0.1 --log-level info --model-dir <MODEL_DIR> --model-dir ~/.mlx-serve/models --ctx-size 65536 --no-vision --metrics --pld --pld-draft-len 5 --pld-key-len 3 --ane-prefill --ane-image --no-w8a8 --prefix-cache-entries 1 --prefix-cache-disk off --max-resident-mem 24GB --max-resident-models 1 --skip-mem-preflight`)
 - 대상 모델 ID: `mlx-serve/dsif2012/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit` (추가 비교 모델: `mlx-serve/gemma-4-26b-a4b-it-4bit`, `mlx-serve/mlx-community/Qwen3.8-27B-4bit`)
   - `Cascade-3` 디스크 크기: `17,775,425,379` bytes (~16.6 GiB), `context_length: 65536`
   - `~/.config/opencode/opencode.jsonc` 기준 `body`: 초기 기준선 `temperature=0.6` → 현재 설정 `temperature=0.0` (공통: `top_p=0.95`, `top_k=20`, `repetition_penalty=1.05`, `limit.context=65536`, `limit.output=8192`)

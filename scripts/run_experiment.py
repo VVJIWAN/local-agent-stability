@@ -457,8 +457,7 @@ def main() -> int:
 
     cfg_hashes = {}
     for p_str in cfg.get("opencode_config_paths", []):
-        p = Path(p_str)
-        cfg_hashes[str(p)] = sha256_file(p)
+        cfg_hashes[p_str] = sha256_file(Path(p_str).expanduser())
 
     header_lines = [
         f"[EXP_META] git_commit={format_meta_val(git_commit)} git_dirty={format_meta_val(git_dirty)}",
@@ -627,7 +626,7 @@ def main() -> int:
             "max_turns": cfg["max_turns"],
             "timeout_sec": cfg["timeout_sec"],
             "repeat_limit": cfg["repeat_limit"],
-            "opencode_jsonc_sha256": cfg_hashes.get("/Users/vvjiwan/.config/opencode/opencode.jsonc"),
+            "opencode_jsonc_sha256": cfg_hashes.get("~/.config/opencode/opencode.jsonc"),
         },
         "metrics": {
             "completed": completed,

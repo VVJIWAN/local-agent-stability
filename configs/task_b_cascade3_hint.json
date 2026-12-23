@@ -10,8 +10,8 @@
   "repeat_limit": 3,
   "mlx_serve_url": "http://127.0.0.1:11234",
   "opencode_config_paths": [
-    "/Users/vvjiwan/.config/opencode/opencode.jsonc",
-    "/Users/vvjiwan/.config/opencode/AGENTS.md"
+    "~/.config/opencode/opencode.jsonc",
+    "~/.config/opencode/AGENTS.md"
   ],
   "notes": "Single-variable mitigation ablation vs task_b_cascade3_temp0: only prompt_file changed to add minimal tool argument schema hint (read: path; edit: path, oldString, newString) and retry rule on Invalid arguments."
 }

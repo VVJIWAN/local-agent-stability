@@ -6,7 +6,7 @@
 ## 2. 환경 및 방법
 - **하드웨어/OS**: macOS (`Mac18,5`, 통합 메모리 `32768 MiB`)
 - **에이전트**: `/Applications/OpenCode.app/Contents/Resources/opencode-cli` (`v2.6.6`), `--standalone` + `start_new_session=True` + 타임아웃 시 `os.killpg` 종료 (후기 실행)
-- **추론 서버**: `mlx-serve` (`http://127.0.0.1:11234`), `--serve --port 11234 --host 127.0.0.1 --log-level info --model-dir /Volumes/MySSD/models --model-dir /Users/vvjiwan/.mlx-serve/models --ctx-size 65536 --no-vision --metrics --pld --pld-draft-len 5 --pld-key-len 3 --ane-prefill --ane-image --no-w8a8 --prefix-cache-entries 1 --prefix-cache-disk off --max-resident-mem 24GB --max-resident-models 1 --skip-mem-preflight`
+- **추론 서버**: `mlx-serve` (`http://127.0.0.1:11234`), `--serve --port 11234 --host 127.0.0.1 --log-level info --model-dir <MODEL_DIR> --model-dir ~/.mlx-serve/models --ctx-size 65536 --no-vision --metrics --pld --pld-draft-len 5 --pld-key-len 3 --ane-prefill --ane-image --no-w8a8 --prefix-cache-entries 1 --prefix-cache-disk off --max-resident-mem 24GB --max-resident-models 1 --skip-mem-preflight`
 - **대상 모델**:
   - `dsif2012/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit` (MoE, 이하 `Cascade-3`)
   - `gemma-4-26b-a4b-it-4bit` (MoE, 이하 `Gemma-4`)

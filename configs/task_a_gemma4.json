@@ -10,8 +10,8 @@
   "repeat_limit": 3,
   "mlx_serve_url": "http://127.0.0.1:11234",
   "opencode_config_paths": [
-    "/Users/vvjiwan/.config/opencode/opencode.jsonc",
-    "/Users/vvjiwan/.config/opencode/AGENTS.md"
+    "~/.config/opencode/opencode.jsonc",
+    "~/.config/opencode/AGENTS.md"
   ],
   "notes": "Warmup / smoke test on Task A for Gemma-4 26B-A4B with identical temp=0.0 sampling body."
 }
