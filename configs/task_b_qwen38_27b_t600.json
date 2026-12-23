@@ -1,0 +1,17 @@
+{
+  "name": "task_b_qwen38_27b_t600",
+  "opencode_bin": "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+  "model": "mlx-serve/mlx-community/Qwen3.8-27B-4bit",
+  "task_dir": "tasks/task_b_loop",
+  "prompt_file": "tasks/task_b_loop/prompt.txt",
+  "verify_cmd": ["python3", "-m", "unittest", "discover", "-v"],
+  "max_turns": 20,
+  "timeout_sec": 600,
+  "repeat_limit": 3,
+  "mlx_serve_url": "http://127.0.0.1:11234",
+  "opencode_config_paths": [
+    "/Users/vvjiwan/.config/opencode/opencode.jsonc",
+    "/Users/vvjiwan/.config/opencode/AGENTS.md"
+  ],
+  "notes": "Single-variable timeout test vs task_b_qwen38_27b: timeout_sec 180 -> 600."
+}

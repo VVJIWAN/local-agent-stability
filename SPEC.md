@@ -48,8 +48,8 @@
 
 ## 6. 메모리 기록 (`sudo` 없음, 실행 전·후 2회만)
 - 시작 전 `logs/<exp_id>/mem_before.txt`, 종료 후 `logs/<exp_id>/mem_after.txt`
-- 수집 명령: `sysctl vm.swapusage`, `memory_pressure -Q`, `ps -o pid,rss,vsz,%mem,etime,comm -p <mlx_serve_pid>`
-- 기본 제외: 상시 폴링, GPU 온도·전력(`powermetrics`) — 장시간 스윕에서 후반부 `tok/s` 저하가 관측될 때만 추가 검토
+- 수집 명령: `sysctl vm.swapusage`, `memory_pressure -Q`, `pmset -g therm`(OS 경고 여부만), `ps -o pid,rss,vsz,%mem,etime,comm -p <mlx_serve_pid>`
+- 기본 제외: 상시 폴링, 정밀 GPU 온도·전력(`powermetrics`) — 장시간 스윕에서 후반부 `tok/s` 저하가 관측될 때만 추가 검토
 
 ## 7. 로그 및 감사 절차
 1. 모든 `logs/<exp_id>/run.log` 첫 50줄 이내에 `[EXP_META] git_commit=<hash|null> git_dirty=<true|false|null>` 출력

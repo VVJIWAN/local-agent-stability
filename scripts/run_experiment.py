@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -144,6 +145,8 @@ def compute_metrics_delta(before_text: Optional[str], after_text: Optional[str])
         "mean_ttft_s": None,
         "mean_e2e_s": None,
         "prefix_cache_hit_rate": None,
+        "server_memory_mb_after": None,
+        "server_hot_cache_bytes_after": None,
     }
     b = parse_prometheus_counters(before_text)
     a = parse_prometheus_counters(after_text)
@@ -187,6 +190,10 @@ def compute_metrics_delta(before_text: Optional[str], after_text: Optional[str])
         result["mean_e2e_s"] = round(d_e2e_s / d_e2e_n, 3)
     if d_hits is not None and d_queries is not None and d_queries > 0:
         result["prefix_cache_hit_rate"] = round(d_hits / d_queries, 4)
+    if "mlx_serve:memory_mb" in a:
+        result["server_memory_mb_after"] = int(a["mlx_serve:memory_mb"])
+    if "mlx_serve:hot_cache_bytes" in a:
+        result["server_hot_cache_bytes_after"] = int(a["mlx_serve:hot_cache_bytes"])
     return result
 
 
@@ -571,7 +578,7 @@ def main() -> int:
     metrics_after_text = fetch_metrics_snapshot(cfg.get("mlx_serve_url"), metrics_after_path)
     server_delta = compute_metrics_delta(metrics_before_text, metrics_after_text)
 
-    if agent_returncode in (-9, 137) or "out of memory" in stderr_text.lower() or "oom" in stderr_text.lower():
+    if agent_returncode in (-9, 137) or re.search(r"\b(oom|out of memory)\b", stderr_text, re.I):
         oom_detected = True
 
     with run_log.open("a", encoding="utf-8") as lf:
@@ -620,6 +627,7 @@ def main() -> int:
             "max_turns": cfg["max_turns"],
             "timeout_sec": cfg["timeout_sec"],
             "repeat_limit": cfg["repeat_limit"],
+            "opencode_jsonc_sha256": cfg_hashes.get("/Users/vvjiwan/.config/opencode/opencode.jsonc"),
         },
         "metrics": {
             "completed": completed,
