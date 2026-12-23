@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -489,21 +490,51 @@ def main() -> int:
     stderr_text = ""
 
     try:
-        with events_log.open("w", encoding="utf-8") as ef:
-            proc = subprocess.run(
+        stderr_chunks: List[str] = []
+        with events_log.open("w", encoding="utf-8", buffering=1) as ef:
+            proc = subprocess.Popen(
                 cmd,
                 cwd=sandbox_dir,
-                stdout=ef,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-                timeout=int(cfg["timeout_sec"]),
+                bufsize=1,
             )
-            agent_returncode = proc.returncode
-            stderr_text = proc.stderr or ""
-    except subprocess.TimeoutExpired as exc:
-        timeout_exceeded = True
-        if exc.stderr:
-            stderr_text = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else str(exc.stderr)
+
+            def _drain_stdout() -> None:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    ef.write(line)
+                    ef.flush()
+
+            def _drain_stderr() -> None:
+                assert proc.stderr is not None
+                for line in proc.stderr:
+                    stderr_chunks.append(line)
+
+            t_out = threading.Thread(target=_drain_stdout, daemon=True)
+            t_err = threading.Thread(target=_drain_stderr, daemon=True)
+            t_out.start()
+            t_err.start()
+
+            try:
+                agent_returncode = proc.wait(timeout=int(cfg["timeout_sec"]))
+            except subprocess.TimeoutExpired:
+                timeout_exceeded = True
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+
+            t_out.join(timeout=2)
+            t_err.join(timeout=2)
+            ef.flush()
+            os.fsync(ef.fileno())
+            stderr_text = "".join(stderr_chunks)
+    except Exception as exc:
+        stderr_text += f"\nRUNNER_ERROR: {exc}\n"
 
     runtime_sec = round(time.monotonic() - t0, 3)
 
