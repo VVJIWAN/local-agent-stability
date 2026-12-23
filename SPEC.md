@@ -38,9 +38,11 @@
 `exp-log` `status` 매핑 우선순위 (상위 조건 우선):
 1. `oom`: 메모리 부족 종료 / 강제 kill / 명시적 OOM 로그
 2. `aborted`: `timeout_exceeded == true` 또는 사용자/래퍼 중단
-3. `diverged`: `max_identical_tool_repeat >= repeat_limit` OR `turn_limit_exceeded == true` OR `output_anomaly == true`
+3. `diverged`: `max_identical_tool_repeat >= repeat_limit` OR `max_cycle_repeat >= repeat_limit` (주기 2~5) OR `turn_limit_exceeded == true` OR `output_anomaly == true`
 4. `failed`: `completed == false` 또는 에이전트 비정상 종료
 5. `ok`: `completed == true` 이고 위 조건 미해당
+
+보조 루프 지표: `max_identical_tool_total` (동일 `(tool_name, args_hash)` 누적 최대 호출 횟수), `detected_cycle_period` (`max_cycle_repeat >= 2`일 때의 주기).
 
 누락값 원칙: 원본 로그에서 직접 확인되지 않은 값은 `0`이나 추정치 대신 `null`로 기록한다.
 

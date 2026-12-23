@@ -199,6 +199,9 @@ def parse_events_defensively(events_path: Path, repeat_limit: int, max_turns: in
         "tool_calls_failed": None,
         "tool_fail_rate": None,
         "max_identical_tool_repeat": None,
+        "max_identical_tool_total": None,
+        "max_cycle_repeat": None,
+        "detected_cycle_period": None,
         "turns_observed": None,
         "turn_limit_exceeded": None,
         "output_anomaly": None,
@@ -300,6 +303,31 @@ def parse_events_defensively(events_path: Path, repeat_limit: int, max_turns: in
             else:
                 cur_run = 1
         metrics["max_identical_tool_repeat"] = max_run
+
+        counts: Dict[str, int] = {}
+        for s in tool_sigs:
+            counts[s] = counts.get(s, 0) + 1
+        metrics["max_identical_tool_total"] = max(counts.values())
+
+        best_cycle_rep = 1
+        best_period: Optional[int] = None
+        n = len(tool_sigs)
+        for period in range(2, 6):
+            for start in range(0, n - period * 2 + 1):
+                pattern = tool_sigs[start : start + period]
+                if len(set(pattern)) == 1:
+                    continue
+                reps = 1
+                pos = start + period
+                while pos + period <= n and tool_sigs[pos : pos + period] == pattern:
+                    reps += 1
+                    pos += period
+                if reps > best_cycle_rep:
+                    best_cycle_rep = reps
+                    best_period = period
+        metrics["max_cycle_repeat"] = best_cycle_rep
+        metrics["detected_cycle_period"] = best_period
+
         if tool_status_seen:
             metrics["tool_calls_failed"] = tool_failed
             metrics["tool_fail_rate"] = round(tool_failed / len(tool_sigs), 4)
@@ -336,8 +364,10 @@ def determine_status(
     if timeout_exceeded:
         return "aborted"
     max_rep = parsed.get("max_identical_tool_repeat")
+    max_cycle = parsed.get("max_cycle_repeat")
     if (
         (max_rep is not None and max_rep >= repeat_limit)
+        or (max_cycle is not None and max_cycle >= repeat_limit)
         or parsed.get("turn_limit_exceeded") is True
         or parsed.get("output_anomaly") is True
     ):
