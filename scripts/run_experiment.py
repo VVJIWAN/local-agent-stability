@@ -528,6 +528,16 @@ def main() -> int:
     stderr_text = ""
 
     breaker: Optional[Dict[str, Any]] = None
+    argfix: Optional[Dict[str, Any]] = None
+    fixer = None
+    if cfg.get("argfix"):
+        from arg_fixer import ArgFixer
+        fixer = ArgFixer(cfg["mlx_serve_url"], cfg["argfix"], log_dir / "argfix.jsonl")
+        merged = json.loads(json.dumps(override or {}))
+        provider = merged.setdefault("providers", {}).setdefault(cfg["model"].split("/", 1)[0], {})
+        provider.setdefault("settings", {})["baseURL"] = fixer.url + "/v1"
+        child_env["OPENCODE_CONFIG_CONTENT"] = json.dumps(merged, ensure_ascii=False)
+        t0 = time.monotonic()
     try:
         if cfg.get("breaker"):
             from loop_breaker import supervise
@@ -601,6 +611,8 @@ def main() -> int:
         stderr_text += f"\nRUNNER_ERROR: {exc}\n"
 
     runtime_sec = round(time.monotonic() - t0, 3)
+    if fixer is not None:
+        argfix = fixer.close()
 
     run_snapshot(f"after:{exp_id}", mem_after)
     metrics_after_text = fetch_metrics_snapshot(cfg.get("mlx_serve_url"), metrics_after_path)
@@ -674,6 +686,8 @@ def main() -> int:
     }
     if breaker is not None:
         summary["breaker"] = breaker
+    if argfix is not None:
+        summary["argfix"] = argfix
     summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     with run_log.open("a", encoding="utf-8") as lf:
         lf.write("--- SUMMARY ---\n")

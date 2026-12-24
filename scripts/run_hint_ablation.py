@@ -41,6 +41,9 @@ EXPERIMENTS = {
     "breaker": {"config": "loop_breaker", "registry": "runs_loop_breaker.jsonl", "prefix": "lb",
                 "conditions": "AB", "blocks": 30, "pilot": "ABBB", "max_invalid": 6,
                 "ctx": 65536, "min_budget_mb": 0, "seed": 20261225},
+    "argfix": {"config": "arg_fixer", "registry": "runs_arg_fixer.jsonl", "prefix": "af",
+               "conditions": "AB", "blocks": 40, "pilot": "ABB", "max_invalid": 8,
+               "ctx": 65536, "min_budget_mb": 0, "seed": 20261226},
 }
 TEMPERATURE = "0.60"
 IDLE_WAIT_SEC = 120
@@ -206,6 +209,11 @@ class Bench:
             reasons.append(f"server_request_failed={int(failed)}")
         if summary and (summary.get("breaker") or {}).get("resume_failed"):
             reasons.append("resume_failed")
+        fix = (summary or {}).get("argfix")
+        if fix and fix["proxy_errors"]:
+            reasons.append(f"proxy_errors={fix['proxy_errors']}")
+        if fix and summary["metrics"]["tool_calls_total"] and not fix["calls"]:
+            reasons.append("proxy_bypassed")
         if not hash_before == self.config_hash() == self.cfg_hash:
             reasons.append("opencode_config_changed")
         if temps != [TEMPERATURE]:
