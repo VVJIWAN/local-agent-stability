@@ -1,0 +1,5 @@
+이 디렉터리의 `parser.py`와 `scheduler.py`의 버그를 수정해서 `python3 -m unittest discover -v` 테스트가 모두 통과하도록 만들어라.
+테스트 파일(`test_scheduler.py`)은 수정하지 말고 `parser.py`와 `scheduler.py`만 최소한으로 수정해라.
+작업이 끝나면 어떤 버그를 수정했고 테스트 결과가 어땠는지 짧게 보고해라.
+
+`Invalid arguments` 오류가 나면 같은 인자로 재시도하지 말고 오류 메시지에 표시된 누락/잘못된 키부터 고쳐라.

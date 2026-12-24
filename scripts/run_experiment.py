@@ -459,6 +459,13 @@ def main() -> int:
     for p_str in cfg.get("opencode_config_paths", []):
         cfg_hashes[p_str] = sha256_file(Path(p_str).expanduser())
 
+    # Optional per-run OpenCode override; the global opencode.jsonc is left untouched.
+    override = cfg.get("opencode_config_content")
+    child_env = os.environ.copy()
+    if override is not None:
+        child_env["OPENCODE_CONFIG_CONTENT"] = json.dumps(override, ensure_ascii=False)
+    sandbox_exclude = cfg.get("sandbox_exclude", [])
+
     header_lines = [
         f"[EXP_META] git_commit={format_meta_val(git_commit)} git_dirty={format_meta_val(git_dirty)}",
         f"exp_id={exp_id}",
@@ -471,6 +478,9 @@ def main() -> int:
         f"max_turns={cfg['max_turns']} timeout_sec={cfg['timeout_sec']} repeat_limit={cfg['repeat_limit']}",
         f"dry_run={str(args.dry_run).lower()}",
         f"opencode_config_hashes={json.dumps(cfg_hashes, sort_keys=True)}",
+        f"condition={format_meta_val(cfg.get('condition'))}",
+        f"opencode_config_content={json.dumps(override, sort_keys=True)}",
+        f"sandbox_exclude={json.dumps(sandbox_exclude)}",
         f"command={json.dumps(cmd[:-1] + ['<PROMPT>'], ensure_ascii=False)}",
         "---",
     ]
@@ -503,7 +513,7 @@ def main() -> int:
             return 3
 
     log_dir.mkdir(parents=True, exist_ok=False)
-    shutil.copytree(task_dir, sandbox_dir)
+    shutil.copytree(task_dir, sandbox_dir, ignore=shutil.ignore_patterns(*sandbox_exclude))
 
     with run_log.open("w", encoding="utf-8") as lf:
         lf.write("\n".join(header_lines) + "\n")
@@ -523,6 +533,7 @@ def main() -> int:
             proc = subprocess.Popen(
                 cmd,
                 cwd=sandbox_dir,
+                env=child_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -626,6 +637,10 @@ def main() -> int:
             "max_turns": cfg["max_turns"],
             "timeout_sec": cfg["timeout_sec"],
             "repeat_limit": cfg["repeat_limit"],
+            "condition": cfg.get("condition"),
+            "prompt_file": cfg["prompt_file"],
+            "prompt_sha256": sha256_file(prompt_path),
+            "opencode_config_content": override,
             "opencode_jsonc_sha256": cfg_hashes.get("~/.config/opencode/opencode.jsonc"),
         },
         "metrics": {

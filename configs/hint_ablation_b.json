@@ -1,0 +1,44 @@
+{
+  "name": "hint_ablation_b",
+  "opencode_bin": "/Applications/OpenCode.app/Contents/Resources/opencode-cli",
+  "model": "mlx-serve/dsif2012/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+  "task_dir": "tasks/task_b_loop",
+  "prompt_file": "tasks/task_b_loop/prompt_hint_s.txt",
+  "verify_cmd": [
+    "python3",
+    "-m",
+    "unittest",
+    "discover",
+    "-v"
+  ],
+  "max_turns": 20,
+  "timeout_sec": 180,
+  "repeat_limit": 3,
+  "mlx_serve_url": "http://127.0.0.1:11234",
+  "opencode_config_paths": [
+    "~/.config/opencode/opencode.jsonc",
+    "~/.config/opencode/AGENTS.md"
+  ],
+  "condition": "B",
+  "sandbox_exclude": [
+    "prompt*.txt",
+    "__pycache__"
+  ],
+  "opencode_config_content": {
+    "providers": {
+      "mlx-serve": {
+        "models": {
+          "dsif2012/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit": {
+            "body": {
+              "temperature": 0.6,
+              "top_p": 0.95,
+              "top_k": 20,
+              "repetition_penalty": 1.05
+            }
+          }
+        }
+      }
+    }
+  },
+  "notes": "Hint ablation condition B: schema sentence only. Only prompt_file differs between conditions."
+}
