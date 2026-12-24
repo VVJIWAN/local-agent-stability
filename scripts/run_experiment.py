@@ -527,7 +527,23 @@ def main() -> int:
     agent_returncode: Optional[int] = None
     stderr_text = ""
 
+    breaker: Optional[Dict[str, Any]] = None
     try:
+        if cfg.get("breaker"):
+            from loop_breaker import supervise
+
+            def make_cmd(session: Optional[str], message: Optional[str]) -> List[str]:
+                if session is None:
+                    return cmd
+                base = cmd[:cmd.index("--title")]
+                return base + ["--session", session, str(message)]
+
+            breaker = supervise(make_cmd, sandbox_dir, child_env, events_log, int(cfg["timeout_sec"]),
+                                cfg["mlx_serve_url"], cfg["breaker"])
+            agent_returncode = breaker.pop("agent_returncode")
+            timeout_exceeded = breaker.pop("timeout_exceeded")
+            stderr_text = breaker.pop("stderr")
+            raise StopIteration
         stderr_chunks: List[str] = []
         with events_log.open("w", encoding="utf-8", buffering=1) as ef:
             proc = subprocess.Popen(
@@ -579,6 +595,8 @@ def main() -> int:
             ef.flush()
             os.fsync(ef.fileno())
             stderr_text = "".join(stderr_chunks)
+    except StopIteration:
+        pass
     except Exception as exc:
         stderr_text += f"\nRUNNER_ERROR: {exc}\n"
 
@@ -654,6 +672,8 @@ def main() -> int:
         },
         "notes": "",
     }
+    if breaker is not None:
+        summary["breaker"] = breaker
     summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     with run_log.open("a", encoding="utf-8") as lf:
         lf.write("--- SUMMARY ---\n")

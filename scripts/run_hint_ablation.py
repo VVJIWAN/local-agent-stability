@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Run a planned experiment with its own mlx-serve.
 
-  run_hint_ablation.py --experiment hint|gemma4 --phase pilot|main --model-dir <MODEL_DIR>
+  run_hint_ablation.py --experiment hint|gemma4|breaker --phase pilot|main --model-dir <MODEL_DIR>
 
-Plans: experiments/plan_hint_ablation.md, experiments/plan_gemma4_loop.md
+Plans: experiments/plan_hint_ablation.md, experiments/plan_gemma4_loop.md,
+experiments/plan_loop_breaker.md
 
 Main runs resume from the registry: finished slots are skipped, invalid runs are repeated
 in place under a new id. Results are not summarized here, to avoid interim looks.
@@ -37,6 +38,9 @@ EXPERIMENTS = {
     "gemma4": {"config": "gemma4_loop", "registry": "runs_gemma4_loop.jsonl", "prefix": "g4",
                "conditions": "A", "blocks": 20, "pilot": "AA", "max_invalid": 5,
                "ctx": 32768, "min_budget_mb": 1400},
+    "breaker": {"config": "loop_breaker", "registry": "runs_loop_breaker.jsonl", "prefix": "lb",
+                "conditions": "AB", "blocks": 30, "pilot": "ABBB", "max_invalid": 6,
+                "ctx": 65536, "min_budget_mb": 0, "seed": 20261225},
 }
 TEMPERATURE = "0.60"
 IDLE_WAIT_SEC = 120
@@ -49,8 +53,8 @@ SERVER_FLAGS = (
 )
 
 
-def schedule(conditions: str = "ABCD", blocks: int = 20) -> List[str]:
-    rng = random.Random(SEED)
+def schedule(conditions: str = "ABCD", blocks: int = 20, seed: int = SEED) -> List[str]:
+    rng = random.Random(seed)
     out: List[str] = []
     for _ in range(blocks):
         block = list(conditions)
@@ -200,6 +204,8 @@ class Bench:
             reasons.append("server_down")
         elif failed:
             reasons.append(f"server_request_failed={int(failed)}")
+        if summary and (summary.get("breaker") or {}).get("resume_failed"):
+            reasons.append("resume_failed")
         if not hash_before == self.config_hash() == self.cfg_hash:
             reasons.append("opencode_config_changed")
         if temps != [TEMPERATURE]:
@@ -235,7 +241,7 @@ def main() -> int:
     notify = send if args.notify else (lambda message: False)
     exp = EXPERIMENTS[args.experiment]
     bench = Bench(args.model_dir, exp)
-    plan = list(exp["pilot"]) if args.phase == "pilot" else schedule(exp["conditions"], exp["blocks"])
+    plan = list(exp["pilot"]) if args.phase == "pilot" else schedule(exp["conditions"], exp["blocks"], exp.get("seed", SEED))
     ending = "오류로 중단됨"
     try:
         bench.start()

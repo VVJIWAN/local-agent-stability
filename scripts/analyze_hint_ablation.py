@@ -20,23 +20,29 @@ REPEAT_LIMIT = 3
 CONDITIONS = "ABCD"
 
 
+def tool_call(event: Any) -> Optional[Dict[str, Any]]:
+    part = (event.get("part") or {}) if isinstance(event, dict) else {}
+    if part.get("type") != "tool":
+        return None
+    state = part.get("state") or {}
+    error = str(state.get("error") or "") if state.get("status") == "error" else ""
+    return {
+        "tool": part.get("tool"),
+        "sig": f"{part.get('tool')}:{json.dumps(state.get('input'), sort_keys=True, ensure_ascii=False)}",
+        "error": error,
+        "schema_error": error.startswith("Invalid arguments"),
+    }
+
+
 def load_calls(events: Path) -> List[Dict[str, Any]]:
     calls = []
     for line in events.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
-            part = json.loads(line).get("part") or {}
-        except (json.JSONDecodeError, AttributeError):
+            call = tool_call(json.loads(line))
+        except json.JSONDecodeError:
             continue
-        if part.get("type") != "tool":
-            continue
-        state = part.get("state") or {}
-        error = str(state.get("error") or "") if state.get("status") == "error" else ""
-        calls.append({
-            "tool": part.get("tool"),
-            "sig": f"{part.get('tool')}:{json.dumps(state.get('input'), sort_keys=True, ensure_ascii=False)}",
-            "error": error,
-            "schema_error": error.startswith("Invalid arguments"),
-        })
+        if call is not None:
+            calls.append(call)
     return calls
 
 
