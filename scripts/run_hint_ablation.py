@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+from notify_discord import send  # noqa: E402
 from run_experiment import parse_prometheus_counters, sha256_file  # noqa: E402
 
 URL = "http://127.0.0.1:11234"
@@ -216,17 +217,29 @@ class Bench:
         return row
 
 
+def progress(name: str, slot: int, total: int, rows: List[Dict[str, Any]]) -> str:
+    """Timing and validity only: loop and completion results stay unread until the end."""
+    secs = [r["summary"]["runtime_sec"] for r in rows if r["valid"]]
+    left = (total - slot) * sum(secs) / len(secs)
+    eta = datetime.fromtimestamp(time.time() + left)
+    return f"[{name}] {slot}/{total} 완료, 무효 {sum(not r['valid'] for r in rows)}건, 예상 종료 {eta:%H:%M}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--experiment", choices=sorted(EXPERIMENTS), required=True)
     ap.add_argument("--phase", choices=["pilot", "main"], required=True)
     ap.add_argument("--model-dir", required=True)
+    ap.add_argument("--notify", action="store_true", help="report progress quarters and the end to Discord")
     args = ap.parse_args()
+    notify = send if args.notify else (lambda message: False)
     exp = EXPERIMENTS[args.experiment]
     bench = Bench(args.model_dir, exp)
     plan = list(exp["pilot"]) if args.phase == "pilot" else schedule(exp["conditions"], exp["blocks"])
+    ending = "오류로 중단됨"
     try:
         bench.start()
+        notify(f"[{args.experiment}] {args.phase} 시작, 총 {len(plan)}건")
         for slot, cond in enumerate(plan, 1):
             if args.phase == "main" and any(r["phase"] == "main" and r["slot"] == slot and r["valid"] for r in bench.rows()):
                 continue
@@ -235,11 +248,16 @@ def main() -> int:
                 streak = len(flags) >= MAX_INVALID_STREAK and not any(flags[-MAX_INVALID_STREAK:])
                 if args.phase == "pilot" or flags.count(False) >= exp["max_invalid"] or streak:
                     print("stopping: invalid-run limit reached", flush=True)
+                    ending = "무효 실행 한도에 걸려 중단됨"
                     return 4
+            if slot < len(plan) and slot % max(1, len(plan) // 4) == 0:
+                notify(progress(args.experiment, slot, len(plan), [r for r in bench.rows() if r["phase"] == args.phase]))
         print("done", flush=True)
+        ending = "완료"
         return 0
     finally:
         bench.stop()
+        notify(f"[{args.experiment}] {args.phase} {ending}")
 
 
 if __name__ == "__main__":
