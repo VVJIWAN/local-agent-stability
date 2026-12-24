@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Run the hint ablation (experiments/plan_hint_ablation.md) with its own mlx-serve.
+"""Run a planned experiment with its own mlx-serve.
 
-  run_hint_ablation.py --phase pilot|main --model-dir <MODEL_DIR>
+  run_hint_ablation.py --experiment hint|gemma4 --phase pilot|main --model-dir <MODEL_DIR>
+
+Plans: experiments/plan_hint_ablation.md, experiments/plan_gemma4_loop.md
 
 Main runs resume from the registry: finished slots are skipped, invalid runs are repeated
 in place under a new id. Results are not summarized here, to avoid interim looks.
@@ -25,25 +27,32 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from run_experiment import parse_prometheus_counters, sha256_file  # noqa: E402
 
-REGISTRY = ROOT / "experiments" / "runs_hint_ablation.jsonl"
 URL = "http://127.0.0.1:11234"
-SEED, BLOCKS = 20261224, 20
+SEED = 20261224
+EXPERIMENTS = {
+    "hint": {"config": "hint_ablation", "registry": "runs_hint_ablation.jsonl", "prefix": "hd",
+             "conditions": "ABCD", "blocks": 20, "pilot": "ABCD", "max_invalid": 8,
+             "ctx": 65536, "min_budget_mb": 0},
+    "gemma4": {"config": "gemma4_loop", "registry": "runs_gemma4_loop.jsonl", "prefix": "g4",
+               "conditions": "A", "blocks": 20, "pilot": "AA", "max_invalid": 5,
+               "ctx": 32768, "min_budget_mb": 1400},
+}
 TEMPERATURE = "0.60"
 IDLE_WAIT_SEC = 120
-MAX_INVALID, MAX_INVALID_STREAK = 8, 3
+MAX_INVALID_STREAK, MAX_BUDGET_STARTS = 3, 4
 SERVER_FLAGS = (
     "--serve --port 11234 --host 127.0.0.1 --log-level info --model-dir {d} --model-dir {h}/.mlx-serve/models "
-    "--ctx-size 65536 --no-vision --metrics --pld --pld-draft-len 5 --pld-key-len 3 --ane-prefill --ane-image "
+    "--ctx-size {ctx} --no-vision --metrics --pld --pld-draft-len 5 --pld-key-len 3 --ane-prefill --ane-image "
     "--no-w8a8 --prefix-cache-entries 1 --prefix-cache-disk off --max-resident-mem 24GB "
     "--max-resident-models 1 --skip-mem-preflight"
 )
 
 
-def schedule() -> List[str]:
+def schedule(conditions: str = "ABCD", blocks: int = 20) -> List[str]:
     rng = random.Random(SEED)
     out: List[str] = []
-    for _ in range(BLOCKS):
-        block = list("ABCD")
+    for _ in range(blocks):
+        block = list(conditions)
         rng.shuffle(block)
         out += block
     return out
@@ -57,20 +66,31 @@ def counters() -> Optional[Dict[str, float]]:
         return None
 
 
-def rows() -> List[Dict[str, Any]]:
-    return [json.loads(x) for x in REGISTRY.read_text().splitlines() if x.strip()] if REGISTRY.exists() else []
+def cache_stats(log_text: str) -> Dict[str, Any]:
+    """Hot-cache budget and entry size as logged by the server during one run."""
+    pairs = [(float(a), float(b)) for a, b in re.findall(r"\[hot-cache\] resident=([\d.]+) / ([\d.]+) MB", log_text)]
+    return {
+        "budget_mb": sorted({b for _, b in pairs}),
+        "max_resident_mb": max((a for a, _ in pairs), default=None),
+        "skipped": len(re.findall(r"\[hot-cache\][^\n]*skip", log_text)),
+    }
 
 
 class Bench:
-    def __init__(self, model_dir: str, phase: str) -> None:
-        self.model_dir, self.phase = model_dir, phase
+    def __init__(self, model_dir: str, exp: Dict[str, Any]) -> None:
+        self.model_dir, self.exp = model_dir, exp
+        self.registry = ROOT / "experiments" / exp["registry"]
         self.proc: Optional[subprocess.Popen] = None
         self.log: Optional[Path] = None
         self.cfg_hash = self.config_hash()
 
-    @staticmethod
-    def config_hash() -> str:
-        cfg = json.loads((ROOT / "configs/hint_ablation_a.json").read_text())
+    def rows(self) -> List[Dict[str, Any]]:
+        if not self.registry.exists():
+            return []
+        return [json.loads(x) for x in self.registry.read_text().splitlines() if x.strip()]
+
+    def config_hash(self) -> str:
+        cfg = json.loads((ROOT / f"configs/{self.exp['config']}_a.json").read_text())
         joined = "".join(str(sha256_file(Path(p).expanduser())) for p in cfg["opencode_config_paths"])
         return hashlib.sha256(joined.encode()).hexdigest()
 
@@ -85,11 +105,35 @@ class Bench:
         self.proc = None
 
     def start(self) -> None:
+        for _ in range(MAX_BUDGET_STARTS):
+            self.launch()
+            budget = self.load_model()
+            print(f"cache budget {budget} MB (minimum {self.exp['min_budget_mb']})", flush=True)
+            if budget >= self.exp["min_budget_mb"]:
+                break
+        else:
+            raise SystemExit("cache budget stayed below the minimum; stopping")
+        if not self.run("A", "warmup", None)["valid"]:
+            raise SystemExit("warmup run was invalid; stopping")
+
+    def load_model(self) -> float:
+        """Load the model with a one-token request and return the logged cache budget."""
+        cfg = json.loads((ROOT / f"configs/{self.exp['config']}_a.json").read_text())
+        body = {"model": cfg["model"].split("/", 1)[1], "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}
+        req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=180) as r:
+            r.read()
+        assert self.log is not None
+        found = re.findall(r"\[hot-cache\] budget (?:clamped|revised) [\d.]+ -> ([\d.]+) MB", self.log.read_text(errors="replace"))
+        return float(found[-1]) if found else 0.0
+
+    def launch(self) -> None:
         self.stop()
         if counters() is not None:
             raise SystemExit("port 11234 is already served by another process; not touching it")
-        self.log = ROOT / "logs" / f"hd_server_{datetime.now():%Y%m%d_%H%M%S}.log"
-        flags = SERVER_FLAGS.format(d=self.model_dir, h=Path.home()).split(" ")
+        self.log = ROOT / "logs" / f"{self.exp['prefix']}_server_{datetime.now():%Y%m%d_%H%M%S}.log"
+        flags = SERVER_FLAGS.format(d=self.model_dir, h=Path.home(), ctx=self.exp["ctx"]).split(" ")
         self.proc = subprocess.Popen(["mlx-serve", *flags], stdout=self.log.open("wb"), stderr=subprocess.STDOUT,
                                      start_new_session=True)
         deadline = time.monotonic() + 60
@@ -97,8 +141,6 @@ class Bench:
             if self.proc.poll() is not None or time.monotonic() > deadline:
                 raise SystemExit(f"mlx-serve did not start; see {self.log}")
             time.sleep(0.5)
-        if not self.run("A", "warmup", None)["valid"]:
-            raise SystemExit("warmup run was invalid; stopping")
 
     def wait_idle(self) -> bool:
         deadline = time.monotonic() + IDLE_WAIT_SEC
@@ -112,7 +154,7 @@ class Bench:
         return False
 
     def next_id(self, phase: str) -> str:
-        prefix = {"warmup": "hd_w", "pilot": "hd_p", "main": "hd_"}[phase]
+        prefix = self.exp["prefix"] + {"warmup": "_w", "pilot": "_p", "main": "_"}[phase]
         width = 3 if phase == "main" else 2
         i = 1
         while (ROOT / "logs" / f"{prefix}{i:0{width}d}").exists():
@@ -129,7 +171,7 @@ class Bench:
         exp_id, offset, before = self.next_id(phase), self.log.stat().st_size, counters() or {}
         hash_before = self.config_hash()
         res = subprocess.run([sys.executable, str(ROOT / "scripts/run_experiment.py"), "--config",
-                              f"configs/hint_ablation_{cond.lower()}.json", "--exp-id", exp_id],
+                              f"configs/{self.exp['config']}_{cond.lower()}.json", "--exp-id", exp_id],
                              cwd=ROOT, capture_output=True, text=True)
         after = counters()
         with self.log.open("rb") as f:
@@ -157,11 +199,12 @@ class Bench:
         if temps != [TEMPERATURE]:
             reasons.append(f"temperature_seen={temps}")
         row = {"exp_id": exp_id, "phase": phase, "slot": slot, "condition": cond, "valid": not reasons,
-               "invalid_reasons": reasons, "temperature_seen": temps, "server_log": self.log.name,
+               "invalid_reasons": reasons, "temperature_seen": temps, "cache": cache_stats(chunk),
+               "context_rejected": len(re.findall(r"-> 400 \(prompt \d+ tokens exceeds ctx_size", chunk)), "server_log": self.log.name,
                "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                "log_sha256": sha256_file(ROOT / "logs" / exp_id / "run.log"),
                "events_sha256": sha256_file(ROOT / "logs" / exp_id / "opencode_events.jsonl"), "summary": summary}
-        with REGISTRY.open("a", encoding="utf-8") as f:
+        with self.registry.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(f"{exp_id} phase={phase} slot={slot} valid={row['valid']} {reasons or ''} "
               f"sec={summary and summary['runtime_sec']}", flush=True)
@@ -170,20 +213,22 @@ class Bench:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--experiment", choices=sorted(EXPERIMENTS), required=True)
     ap.add_argument("--phase", choices=["pilot", "main"], required=True)
     ap.add_argument("--model-dir", required=True)
     args = ap.parse_args()
-    bench = Bench(args.model_dir, args.phase)
-    plan = list("ABCD") if args.phase == "pilot" else schedule()
+    exp = EXPERIMENTS[args.experiment]
+    bench = Bench(args.model_dir, exp)
+    plan = list(exp["pilot"]) if args.phase == "pilot" else schedule(exp["conditions"], exp["blocks"])
     try:
         bench.start()
         for slot, cond in enumerate(plan, 1):
-            if args.phase == "main" and any(r["phase"] == "main" and r["slot"] == slot and r["valid"] for r in rows()):
+            if args.phase == "main" and any(r["phase"] == "main" and r["slot"] == slot and r["valid"] for r in bench.rows()):
                 continue
             while not bench.run(cond, args.phase, slot)["valid"]:
-                flags = [r["valid"] for r in rows() if r["phase"] == args.phase]
+                flags = [r["valid"] for r in bench.rows() if r["phase"] == args.phase]
                 streak = len(flags) >= MAX_INVALID_STREAK and not any(flags[-MAX_INVALID_STREAK:])
-                if args.phase == "pilot" or flags.count(False) >= MAX_INVALID or streak:
+                if args.phase == "pilot" or flags.count(False) >= exp["max_invalid"] or streak:
                     print("stopping: invalid-run limit reached", flush=True)
                     return 4
         print("done", flush=True)

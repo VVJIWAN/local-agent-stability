@@ -3,6 +3,7 @@
 
   analyze_hint_ablation.py --check-phase1   re-derive phase-1 loop labels
   analyze_hint_ablation.py                  analyze valid main runs
+  --registry experiments/<file>.jsonl       analyze another experiment
 """
 from __future__ import annotations
 
@@ -113,8 +114,8 @@ def check_phase1() -> int:
     return bad
 
 
-def report() -> None:
-    rows = [json.loads(x) for x in REGISTRY.read_text().splitlines() if x.strip()]
+def report(registry: Path = REGISTRY) -> None:
+    rows = [json.loads(x) for x in registry.read_text().splitlines() if x.strip()]
     main = [r for r in rows if r["phase"] == "main"]
     runs: Dict[str, list] = {c: [] for c in CONDITIONS}
     for r in main:
@@ -134,6 +135,11 @@ def report() -> None:
               round(median(r["summary"]["runtime_sec"] for r, _ in xs), 1), median(turns) if turns else None,
               sum(m["tool_calls_total"] or 0 for m in ms), sum(m["tool_calls_failed"] or 0 for m in ms))
     if not all(runs[c] for c in "ABC"):
+        for c in CONDITIONS:
+            if runs[c]:
+                k_any, n_c = sum(x["any_loop"] for _, x in runs[c]), len(runs[c])
+                lo, hi = wilson(k_any, n_c)
+                print(f"{c}: any_loop={k_any}/{n_c} CI95=[{lo:.3f},{hi:.3f}]")
         return
     # Primary outcome: any loop, regardless of cause.
     k = {c: sum(x["any_loop"] for _, x in runs[c]) for c in "ABC"}
@@ -149,6 +155,8 @@ def report() -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check-phase1", action="store_true")
-    if ap.parse_args().check_phase1:
+    ap.add_argument("--registry", type=Path, default=REGISTRY)
+    args = ap.parse_args()
+    if args.check_phase1:
         raise SystemExit(1 if check_phase1() else 0)
-    report()
+    report(args.registry)
