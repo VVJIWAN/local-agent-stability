@@ -66,6 +66,12 @@ def counters() -> Optional[Dict[str, float]]:
         return None
 
 
+def effective_budget(log_text: str) -> float:
+    """Budget in force: the 'resident=a / b MB' line; 'budget clamped' is absent when nothing was clamped."""
+    found = re.findall(r"\[hot-cache\] (?:resident=[\d.]+ /|budget (?:clamped|revised) [\d.]+ ->) ([\d.]+) MB", log_text)
+    return float(found[-1]) if found else 0.0
+
+
 def cache_stats(log_text: str) -> Dict[str, Any]:
     """Hot-cache budget and entry size as logged by the server during one run."""
     pairs = [(float(a), float(b)) for a, b in re.findall(r"\[hot-cache\] resident=([\d.]+) / ([\d.]+) MB", log_text)]
@@ -125,8 +131,7 @@ class Bench:
         with urllib.request.urlopen(req, timeout=180) as r:
             r.read()
         assert self.log is not None
-        found = re.findall(r"\[hot-cache\] budget (?:clamped|revised) [\d.]+ -> ([\d.]+) MB", self.log.read_text(errors="replace"))
-        return float(found[-1]) if found else 0.0
+        return effective_budget(self.log.read_text(errors="replace"))
 
     def launch(self) -> None:
         self.stop()
