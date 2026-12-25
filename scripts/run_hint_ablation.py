@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run a planned experiment with its own mlx-serve.
 
-  run_hint_ablation.py --experiment hint|gemma4|breaker --phase pilot|main --model-dir <MODEL_DIR>
+  run_hint_ablation.py --experiment hint|gemma4|breaker|argfix|confirm --phase pilot|main --model-dir <MODEL_DIR>
 
 Plans: experiments/plan_hint_ablation.md, experiments/plan_gemma4_loop.md,
-experiments/plan_loop_breaker.md
+experiments/plan_loop_breaker.md, experiments/plan_arg_fixer.md, experiments/plan_arg_fixer_confirm.md
 
 Main runs resume from the registry: finished slots are skipped, invalid runs are repeated
 in place under a new id. Results are not summarized here, to avoid interim looks.
@@ -16,6 +16,7 @@ import hashlib
 import json
 import random
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -44,6 +45,9 @@ EXPERIMENTS = {
     "argfix": {"config": "arg_fixer", "registry": "runs_arg_fixer.jsonl", "prefix": "af",
                "conditions": "AB", "blocks": 40, "pilot": "ABB", "max_invalid": 8,
                "ctx": 65536, "min_budget_mb": 0, "seed": 20261226},
+    "confirm": {"config": "arg_fixer_confirm", "registry": "runs_arg_fixer_confirm.jsonl", "prefix": "ac",
+                "conditions": "AB", "blocks": 40, "pilot": "AAAAABB", "max_invalid": 8,
+                "ctx": 65536, "min_budget_mb": 0, "seed": 20261227, "balanced": True},
 }
 TEMPERATURE = "0.60"
 IDLE_WAIT_SEC = 120
@@ -64,6 +68,26 @@ def schedule(conditions: str = "ABCD", blocks: int = 20, seed: int = SEED) -> Li
         rng.shuffle(block)
         out += block
     return out
+
+
+def balanced_schedule(blocks: int, seed: int) -> List[str]:
+    """Two-arm blocks, half starting with A and half with B; only the order of blocks is random."""
+    pairs = ["AB", "BA"] * (blocks // 2)
+    random.Random(seed).shuffle(pairs)
+    return list("".join(pairs))
+
+
+def pending_automations() -> List[str]:
+    """Ids of OpenCode automations left by a sandbox run that could still fire. Read-only."""
+    db = Path.home() / ".local/share/opencode/opencode.db"
+    if not db.exists():
+        return []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    try:
+        return [i for i, in con.execute("select id from automation where directory like ? and status = 'active'",
+                                        (f"{ROOT}/sandbox/%",))]
+    finally:
+        con.close()
 
 
 def counters() -> Optional[Dict[str, float]]:
@@ -244,12 +268,15 @@ def main() -> int:
     ap.add_argument("--experiment", choices=sorted(EXPERIMENTS), required=True)
     ap.add_argument("--phase", choices=["pilot", "main"], required=True)
     ap.add_argument("--model-dir", required=True)
+    ap.add_argument("--ack-automation", nargs="*", default=[], help="pending automation ids already reviewed")
     ap.add_argument("--notify", action="store_true", help="report progress quarters and the end to Discord")
     args = ap.parse_args()
     notify = send if args.notify else (lambda message: False)
     exp = EXPERIMENTS[args.experiment]
     bench = Bench(args.model_dir, exp)
-    plan = list(exp["pilot"]) if args.phase == "pilot" else schedule(exp["conditions"], exp["blocks"], exp.get("seed", SEED))
+    plan = list(exp["pilot"]) if args.phase == "pilot" else (
+        balanced_schedule(exp["blocks"], exp["seed"]) if exp.get("balanced")
+        else schedule(exp["conditions"], exp["blocks"], exp.get("seed", SEED)))
     ending = "오류로 중단됨"
     try:
         bench.start()
@@ -264,6 +291,12 @@ def main() -> int:
                     print("stopping: invalid-run limit reached", flush=True)
                     ending = "무효 실행 한도에 걸려 중단됨"
                     return 4
+            if exp.get("balanced"):
+                pending = set(pending_automations()) - set(args.ack_automation)
+                if pending:
+                    print("stopping: pending OpenCode automations", sorted(pending), flush=True)
+                    ending = "예약 작업이 남아 확인을 위해 멈춤"
+                    return 5
             if slot < len(plan) and slot % max(1, len(plan) // 4) == 0:
                 notify(progress(args.experiment, slot, len(plan), [r for r in bench.rows() if r["phase"] == args.phase]))
         print("done", flush=True)

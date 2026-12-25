@@ -62,8 +62,9 @@ def fix_line(line: bytes, tools: Dict[str, set], mode: str, record) -> bytes:
     for call in calls:
         f = call.get("function") or {}
         new, alias = fix_arguments(f.get("name"), f.get("arguments"), tools)
-        record({"event": "call", "id": call.get("id"), "tool": f.get("name"), "alias": alias,
-                "fixed": bool(alias) and mode == "on"})
+        fixed = bool(alias) and mode == "on"
+        record({"event": "call", "id": call.get("id"), "tool": f.get("name"), "alias": alias, "fixed": fixed,
+                "before": f.get("arguments"), **({"after": new} if fixed else {})})
         if alias and mode == "on":
             f["arguments"], changed = new, True
     if not changed:
